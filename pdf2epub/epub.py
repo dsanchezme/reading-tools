@@ -18,11 +18,14 @@ from .structure import Block, Builder, Section, fix_letterspacing
 from .text import Stats, apply_corrections, join_lines, plain, runs_to_html
 
 LABELS = {
-    "es": {"cover": "Cubierta", "title": "Portada", "toc": "Índice", "notes": "Notas", "start": "Inicio"},
-    "en": {"cover": "Cover", "title": "Title page", "toc": "Contents", "notes": "Notes", "start": "Start"},
-    "pt": {"cover": "Capa", "title": "Folha de rosto", "toc": "Sumário", "notes": "Notas", "start": "Início"},
+    "es": {"cover": "Cubierta", "title": "Portada", "toc": "Índice", "notes": "Notas", "start": "Inicio",
+           "page": "Página {a}", "pages": "Páginas {a}–{b}"},
+    "en": {"cover": "Cover", "title": "Title page", "toc": "Contents", "notes": "Notes", "start": "Start",
+           "page": "Page {a}", "pages": "Pages {a}–{b}"},
+    "pt": {"cover": "Capa", "title": "Folha de rosto", "toc": "Sumário", "notes": "Notas", "start": "Início",
+           "page": "Página {a}", "pages": "Páginas {a}–{b}"},
     "fr": {"cover": "Couverture", "title": "Page de titre", "toc": "Table des matières", "notes": "Notes",
-           "start": "Début"},
+           "start": "Début", "page": "Page {a}", "pages": "Pages {a}–{b}"},
 }
 
 CSS = """@charset "utf-8";
@@ -166,6 +169,10 @@ class Renderer:
             name = f"ch{body_idx:03d}.xhtml"
             self.current_file = name
             body = self.render_blocks(sec)
+            if sec.pages:
+                a, b = sec.pages[0] + 1, sec.pages[1] + 1
+                sec.title = self.labels["page" if a == b else "pages"].format(a=a, b=b)
+                self.nav.append((1, sec.title, name))
             title = sec.title or (self.meta.title if body_idx == 1 else f"{body_idx}")
             self.files.append(OutFile(name, title, self.page(title, body)))
 

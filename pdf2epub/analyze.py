@@ -38,6 +38,10 @@ class Layout:
     def r(self, page: int) -> float:
         return self.right[page % 2]
 
+    def bounds(self, ln: Line) -> tuple[float, float]:
+        """Left and right edges of the text the line belongs to: its column, or the page's margins."""
+        return ln.col if ln.col else (self.l(ln.page), self.r(ln.page))
+
     @property
     def text_width(self) -> float:
         return self.right[0] - self.left[0]
@@ -240,9 +244,9 @@ def _classify_pages(pages: list[Page], layout: Layout, config: dict) -> None:
 
 
 def _is_running_text_page(p: Page, layout: Layout) -> bool:
-    l, r = layout.l(p.number), layout.r(p.number)
     full = 0
     for ln in p.lines:
+        l, r = layout.bounds(ln)
         if abs(ln.size - layout.body_size) < 0.6 and abs(ln.x0 - l) < 3 and ln.x1 > r - 0.15 * (r - l):
             full += 1
     return full >= 3

@@ -36,6 +36,7 @@ class Section:
     level: int = 0
     title: str = ""
     page: int = 0
+    pages: tuple[int, int] | None = None  # a part of a document without headings: its (first, last) page
 
 
 class Builder:
@@ -57,7 +58,7 @@ class Builder:
     # ---------------------------------------------------------------- helpers
     def geom(self, ln: Line) -> dict:
         L = self.layout
-        l, r = L.l(ln.page), L.r(ln.page)
+        l, r = L.bounds(ln)
         w = r - l
         lm, rm = ln.x0 - l, r - ln.x1
         size = ln.size or L.body_size
@@ -110,8 +111,8 @@ class Builder:
         sec = self.new_section("front", p.number)
         L = self.layout
         prev = None
-        items = sorted([("line", ln.y0, ln) for ln in p.lines] +
-                       [("img", im.bbox[1], im) for im in p.images], key=lambda t: t[1])
+        items = sorted([("line", ln.order, ln) for ln in p.lines] +
+                       [("img", im.order, im) for im in p.images], key=lambda t: t[1])
         for kind, _, obj in items:
             if kind == "img":
                 sec.blocks.append(Block("image", image=obj))
@@ -138,8 +139,8 @@ class Builder:
         L = self.layout
         body_lines = [ln for ln in p.lines if ln.role != "footnote"]
         note_lines = [ln for ln in p.lines if ln.role == "footnote"]
-        items = sorted([("line", ln.y0, ln) for ln in body_lines] +
-                       [("img", im.bbox[1], im) for im in p.images if self._useful_image(im)],
+        items = sorted([("line", ln.order, ln) for ln in body_lines] +
+                       [("img", im.order, im) for im in p.images if self._useful_image(im)],
                        key=lambda t: t[1])
         first_on_page = True
         for kind, _, obj in items:
@@ -167,7 +168,7 @@ class Builder:
         if len(t) >= 2 and t[-1] in "-\u2010\u00ad" and t[-2].isalpha():
             return False
         L = self.layout
-        remaining = L.r(prev.page) - prev.x1
+        remaining = L.bounds(prev)[1] - prev.x1
         words = ln.text.split()
         if not words:
             return True
@@ -369,3 +370,36 @@ def build(pages: list[Page], layout: Layout, config: dict) -> tuple[list[Section
     builder = Builder(pages, layout, config)
     prescan_markers(pages, builder)
     return builder.build(), builder
+
+
+PART_WORDS = 2500  # about a quarter of an hour read aloud
+
+
+def split_by_pages(sections: list[Section], part_words: int = PART_WORDS) -> list[Section]:
+    """A long document without headings (an article, a report, a letter) is cut into parts of
+    a few pages each, at paragraph boundaries, so it can be navigated and resumed. Each part is
+    named after its pages ("Pages 3–7"); short documents stay whole."""
+    out: list[Section] = []
+    for sec in sections:
+        words = sum(len(ln.text.split()) for b in sec.blocks for ln in b.lines)
+        if sec.kind != "body" or words < 1.6 * part_words or any(b.kind == "heading" for b in sec.blocks):
+            out.append(sec)
+            continue
+        target = words / round(words / part_words)
+        parts = [Section("body", page=sec.page)]
+        count = 0
+        for b in sec.blocks:
+            if count >= target and b.lines:
+                parts.append(Section("body", page=b.lines[0].page))
+                count = 0
+            parts[-1].blocks.append(b)
+            count += sum(len(ln.text.split()) for ln in b.lines)
+        for note in sec.notes:  # a footnote stays with the part holding its page
+            page = note.lines[0].page if note.lines else sec.page
+            owner = next((s for s in reversed(parts) if s.page <= page), parts[0])
+            owner.notes.append(note)
+        for s in parts:
+            pages = [ln.page for b in s.blocks for ln in b.lines] or [s.page]
+            s.pages = (min(pages), max(pages))
+        out += parts
+    return out

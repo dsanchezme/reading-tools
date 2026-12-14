@@ -340,17 +340,46 @@ async function showLibrary() {
     li.append(open, del);
     ul.append(li);
   }
-  if (!list.length && py) setStatus("Add an EPUB to start.");
+  if (!list.length && py) setStatus("Add an EPUB or a PDF to start.");
+}
+
+const isPdf = (file) => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+
+// A PDF is converted into an EPUB on the device (pdf2epub in a worker), then kept and read like
+// any other book. Resolves with the EPUB's bytes and what the reader should know about it.
+function convertPdf(file, data) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker("pdf-worker.js");
+    worker.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "status") { setStatus(m.message); return; }
+      worker.terminate();
+      if (m.type === "done") resolve(m);
+      else reject(new Error(m.message));
+    };
+    worker.onerror = (e) => { worker.terminate(); reject(new Error(e.message || "the converter stopped")); };
+    worker.postMessage({ name: file.name, data }, [data.buffer]);
+  });
 }
 
 async function addFile(file) {
-  const data = new Uint8Array(await file.arrayBuffer());
+  let data = new Uint8Array(await file.arrayBuffer());
+  let notes = [];
+  if (isPdf(file)) {
+    const cached = await caches.has("pdf-files") && (await (await caches.open("pdf-files")).keys()).length > 0;
+    setStatus(cached ? "Preparing the PDF converter…"
+                     : "Downloading the PDF converter (about 17 MB, only the first time)…");
+    const result = await convertPdf(file, data);
+    data = result.epub;
+    notes = result.notes || [];
+  }
   const info = parseBook(data);
   const id = `${info.title}|${info.author}|${data.length}`;
   const existing = await books.get(id);
   await books.put({ ...(existing || {}), id, title: info.title, author: info.author, data,
-                    chapters: info.chapters.length, added: Date.now() });
-  openBook(id);
+                    chapters: info.chapters.length, added: Date.now(), source: isPdf(file) ? "pdf" : "epub" });
+  await openBook(id);
+  if (notes.length) setStatus(notes.join(" "));
 }
 
 function parseBook(data) {
@@ -712,7 +741,7 @@ function bindSettings() {
 async function main() {
   if ("serviceWorker" in navigator && !TEST) navigator.serviceWorker.register("sw.js").catch(() => {});
   bindSettings();
-  $("file").onchange = (e) => e.target.files[0] && addFile(e.target.files[0]).catch((err) => setStatus("Could not open this book: " + err.message));
+  $("file").onchange = (e) => e.target.files[0] && addFile(e.target.files[0]).catch((err) => setStatus("Could not open this file: " + err.message)).finally(() => { e.target.value = ""; });
   $("back").onclick = showLibrary;
   $("play").onclick = () => (state.playing ? stop() : play());
   $("prev").onclick = () => step(-1);

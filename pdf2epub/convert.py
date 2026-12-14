@@ -12,7 +12,7 @@ from . import proofread as _proofread
 from . import report as _report
 from .epub import Meta, Renderer
 from .extract import extract
-from .structure import build
+from .structure import build, split_by_pages
 from .text import Stats, build_vocabulary
 
 STOPWORDS = {
@@ -21,6 +21,19 @@ STOPWORDS = {
     "pt": "de a o que e do da em um para é com não uma os no se na por mais as dos como mas foi ao ele das tem à seu sua ou ser quando muito há nos já está eu também só pelo pela até isso ela entre era depois sem mesmo aos ter seus quem nas me esse eles estão você tinha".split(),
     "fr": "de la le et les des en un du une que est pour qui dans a par plus pas au sur ne se ce il sont avec ou son elle nous comme mais on ont cette aux ses leur y tout été être fait je bien sans peut été aussi".split(),
 }
+
+
+class NoTextError(ValueError):
+    """The PDF has no text to convert: its pages are pictures (a scan) or it is empty."""
+
+
+def check_text_layer(pages) -> None:
+    """Refuse a PDF whose pages carry (almost) no text: a scan without OCR, or slides made of images."""
+    with_text = sum(1 for p in pages if sum(len(ln.text.strip()) for ln in p.lines) >= 20)
+    if not pages or with_text < max(1, 0.2 * len(pages)):
+        raise NoTextError("This PDF has no text to read: its pages are probably scanned images. "
+                          "Run OCR on it first (for example the free `ocrmypdf --language spa in.pdf out.pdf`) "
+                          "and add it again.")
 
 
 def detect_language(text: str) -> str:
@@ -68,8 +81,11 @@ def convert(pdf: str, out: str, config: dict | None = None, report_dir: str | No
             proofread: bool = False, languagetool: str | None = None) -> dict:
     config = dict(config or {})
     pages, pdf_meta = extract(pdf)
+    check_text_layer(pages)
     layout = _analyze.analyze(pages, config)
     sections, builder = build(pages, layout, config)
+    if not layout.heading_levels and config.get("split_pages", True):
+        sections = split_by_pages(sections)
 
     all_lines = [ln for p in pages if p.kind == "content" for ln in p.lines]
     vocab, hyph = build_vocabulary(all_lines)

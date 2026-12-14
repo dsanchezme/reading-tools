@@ -1,6 +1,7 @@
 // Offline support: every file of the app (including the Python runtime) is cached on first visit.
 // The Piper engine and voices are large, so the app stores them in their own cache ("piper-files")
-// only when the reader chooses a Piper voice; that cache survives app updates.
+// only when the reader chooses a Piper voice; that cache survives app updates. The PDF library
+// (a Pyodide package, *.whl) is stored the same way, in "pdf-files", the first time a PDF is added.
 // build.py fills in VERSION and ASSETS.
 const VERSION = "__VERSION__";
 const ASSETS = __ASSETS__;
@@ -30,9 +31,23 @@ function isolated(response) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+async function packageFile(request) {
+  const cache = await caches.open("pdf-files");
+  const hit = await cache.match(request, { ignoreSearch: true });
+  if (hit) return hit;
+  const response = await fetch(request);
+  if (response.ok) await cache.put(request, response.clone());
+  return response;
+}
+
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
-  if (new URL(event.request.url).origin !== self.location.origin) return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.endsWith(".whl")) {
+    event.respondWith(packageFile(event.request).then(isolated));
+    return;
+  }
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true })
       .then((hit) => hit || fetch(event.request))

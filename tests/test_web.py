@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -88,9 +89,69 @@ def test_site_caches_the_app_but_not_the_voices(tmp_path):
     for f in build.PYODIDE_FILES:
         (fake / f).write_text("x")
     out = tmp_path / "site"
-    build.build(out, fake, piper=False)
+    build.build(out, fake, piper=False, pdf=False)
     sw = (out / "sw.js").read_text(encoding="utf-8")
     assert '"piper-worker.js"' in sw and '"voices.json"' in sw and '"app.js"' in sw
     assert '"piper/' not in sw and '"voices/' not in sw
     assert "Cross-Origin-Embedder-Policy" in sw
     assert json.loads((out / "voices.json").read_text())["voices"] == []
+
+
+def _pdf_bridge():
+    spec = importlib.util.spec_from_file_location("pdf_bridge", ROOT / "web" / "pdf_bridge.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_pdf_import_converts_then_reads_like_any_book(tmp_path):
+    """The phone converts a PDF with pdf2epub, then the reader opens the EPUB."""
+    import make_documents
+
+    make_documents.article(str(tmp_path / "paper.pdf"))
+    result = json.loads(_pdf_bridge().convert_pdf(str(tmp_path / "paper.pdf"), str(tmp_path / "paper.epub")))
+    assert result["epub"] and result["headings"] and result["notes"] == []
+    info = json.loads(_bridge().open_book(result["epub"]))
+    assert [c["title"] for c in info["chapters"]][1:] == ["2 Metodo", "3 Resultados"]
+
+
+def test_pdf_import_explains_a_scan(tmp_path):
+    import make_documents
+
+    make_documents.scan(str(tmp_path / "scan.pdf"))
+    result = json.loads(_pdf_bridge().convert_pdf(str(tmp_path / "scan.pdf"), str(tmp_path / "scan.epub")))
+    assert "OCR" in result["error"]
+
+
+def test_site_downloads_the_pdf_library_only_when_needed(tmp_path):
+    """PyMuPDF's wheel is checked against Pyodide's lock file, shipped next to the runtime,
+    and left out of the files cached on the first visit."""
+    import hashlib
+    sys.path.insert(0, str(ROOT / "web"))
+    import build
+
+    fake = tmp_path / "pyodide"
+    fake.mkdir()
+    for f in build.PYODIDE_FILES:
+        (fake / f).write_text("x")
+    wheel = b"not really a wheel"
+    name = "pymupdf-1.26.3-cp313-none-pyemscripten_2025_0_wasm32.whl"
+    (fake / "pyodide-lock.json").write_text(json.dumps({"packages": {"pymupdf": {
+        "file_name": name, "sha256": hashlib.sha256(wheel).hexdigest()}}}))
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / name).write_bytes(wheel)
+    out = tmp_path / "site"
+    build.build(out, fake, cache, piper=False)
+    assert (out / "pyodide" / name).read_bytes() == wheel
+    sw = (out / "sw.js").read_text(encoding="utf-8")
+    assert name not in sw and '"pdf-worker.js"' in sw and '"py/pdf_bridge.py"' in sw
+    modules = json.loads((out / "py" / "pdf-manifest.json").read_text())
+    assert all((out / "py" / m).exists() for m in modules)
+    # every pdf2epub module the converter imports is shipped
+    shipped = {m.removeprefix("pdf2epub/").removesuffix(".py") for m in modules if m.startswith("pdf2epub/")}
+    imported = set()
+    for m in modules:
+        if m.startswith("pdf2epub/"):
+            imported |= set(re.findall(r"^from \.(\w+) import", (ROOT / m).read_text(), re.M))
+    assert imported <= shipped

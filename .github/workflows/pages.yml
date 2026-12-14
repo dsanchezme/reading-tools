@@ -6,7 +6,7 @@ name: Web reader
 on:
   push:
     branches: [main]
-    paths: ["web/**", "readaloud/**", ".github/workflows/pages.yml"]
+    paths: ["web/**", "readaloud/**", "pdf2epub/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:

@@ -9,6 +9,9 @@ same EPUB reader, language rules and prosody planner as the command line
 tool), the Pyodide runtime, and a service worker that caches the app for
 offline use.
 
+PDFs are converted on the phone with pdf2epub, which needs Pyodide's PyMuPDF
+package (about 17 MB): it is downloaded the first time a PDF is added.
+
 It also contains the Piper speech engine compiled to WebAssembly (eSpeak NG
 phonemizer + ONNX Runtime Web) and a few Piper voices. These are large, so the
 service worker doesn't store them on the first visit: the app downloads them
@@ -30,14 +33,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
-PYODIDE_VERSION = "0.27.7"
+PYODIDE_VERSION = "0.29.5"
 PYODIDE_FILES = ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]
 # readaloud modules the planner needs; audio, engines and rendering stay on the computer
 PY_MODULES = ["readaloud/__init__.py", "readaloud/document.py", "readaloud/prosody.py", "readaloud/delivery.py",
               "readaloud/names.py",
               "readaloud/lang/__init__.py", "readaloud/lang/numbers.py",
               "readaloud/sources/__init__.py", "readaloud/sources/epub.py"]
-STATIC = ["index.html", "app.js", "piper-worker.js", "style.css", "manifest.webmanifest", "icon.svg",
+# pdf2epub, for adding PDFs on the phone (run in a worker, with the PyMuPDF package of Pyodide)
+PDF_MODULES = ["pdf2epub/__init__.py", "pdf2epub/analyze.py", "pdf2epub/convert.py", "pdf2epub/epub.py",
+               "pdf2epub/extract.py", "pdf2epub/proofread.py", "pdf2epub/report.py", "pdf2epub/structure.py",
+               "pdf2epub/text.py"]
+PDF_PACKAGE = "pymupdf"
+STATIC = ["index.html", "app.js", "piper-worker.js", "pdf-worker.js", "style.css", "manifest.webmanifest", "icon.svg",
           "icon-192.png", "icon-512.png"]
 
 # Piper in the browser: npm packages (MIT) → files in site/piper/
@@ -71,6 +79,37 @@ def fetch_pyodide(dest: Path) -> None:
             name = Path(m.name).name
             if name in PYODIDE_FILES and m.isfile():
                 (dest / name).write_bytes(tar.extractfile(m).read())
+
+
+def fetch_pdf_package(dest: Path, cache: Path) -> None:
+    """Add Pyodide's PyMuPDF wheel next to the runtime. The core release leaves packages out, so
+    take it from Pyodide's CDN, or else from the full release on GitHub (large: read as a stream,
+    keeping only the wheel). The checksum in the runtime's lock file is verified either way."""
+    lock = json.loads((dest / "pyodide-lock.json").read_text(encoding="utf-8"))
+    pkg = lock["packages"][PDF_PACKAGE]
+    name, sha = pkg["file_name"], pkg["sha256"]
+    path = cache / name
+    if not (path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == sha):
+        data = None
+        try:
+            data = _download(f"https://cdn.jsdelivr.net/pyodide/v{PYODIDE_VERSION}/full/{name}", cache)
+        except OSError as err:
+            print(f"  CDN unavailable ({err}); reading the full Pyodide release instead")
+        if data is None or hashlib.sha256(data).hexdigest() != sha:
+            url = f"https://github.com/pyodide/pyodide/releases/download/{PYODIDE_VERSION}/pyodide-{PYODIDE_VERSION}.tar.bz2"
+            print(f"Downloading {url} (only {name} is kept)")
+            with urllib.request.urlopen(url, timeout=600) as r, tarfile.open(fileobj=r, mode="r|bz2") as tar:
+                for m in tar:
+                    if Path(m.name).name == name:
+                        data = tar.extractfile(m).read()
+                        break
+            if data is None:
+                raise SystemExit(f"{name} is not in the Pyodide {PYODIDE_VERSION} release")
+            cache.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        if hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+            raise SystemExit(f"{name}: checksum does not match Pyodide's lock file")
+    shutil.copy(path, dest / name)
 
 
 def _download(url: str, cache: Path) -> bytes:
@@ -112,7 +151,8 @@ def add_piper(out: Path, cache: Path) -> dict:
     return {"engine": engine_files, "voices": listed, "sizes": sizes}
 
 
-def build(out: Path, pyodide_dir: Path | None, cache: Path | None = None, piper: bool = True) -> None:
+def build(out: Path, pyodide_dir: Path | None, cache: Path | None = None, piper: bool = True,
+          pdf: bool = True) -> None:
     if out.exists():
         shutil.rmtree(out)
     (out / "py").mkdir(parents=True)
@@ -127,11 +167,20 @@ def build(out: Path, pyodide_dir: Path | None, cache: Path | None = None, piper:
     shutil.copy(WEB / "bridge.py", out / "py" / "bridge.py")
     py_files.append("bridge.py")
     (out / "py" / "manifest.json").write_text(json.dumps(py_files), encoding="utf-8")
+    for mod in PDF_MODULES:
+        (out / "py" / mod).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / mod, out / "py" / mod)
+    shutil.copy(WEB / "pdf_bridge.py", out / "py" / "pdf_bridge.py")
+    (out / "py" / "pdf-manifest.json").write_text(json.dumps(PDF_MODULES + ["pdf_bridge.py"]), encoding="utf-8")
     if pyodide_dir:
         for f in PYODIDE_FILES:
             shutil.copy(pyodide_dir / f, out / "pyodide" / f)
     else:
         fetch_pyodide(out / "pyodide")
+    if pdf:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            fetch_pdf_package(out / "pyodide", cache or Path(tmp))
     if piper:
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
@@ -141,9 +190,10 @@ def build(out: Path, pyodide_dir: Path | None, cache: Path | None = None, piper:
     (out / "voices.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
     (out / ".nojekyll").write_text("")
 
-    # the service worker stores the app; the engine and voices are downloaded when chosen
+    # the service worker stores the app; the engine, the voices and the PDF library are
+    # downloaded when first needed
     assets = ["./"] + sorted(p.relative_to(out).as_posix() for p in out.rglob("*")
-                             if p.is_file() and p.name not in {"sw.js", ".nojekyll"}
+                             if p.is_file() and p.name not in {"sw.js", ".nojekyll"} and p.suffix != ".whl"
                              and p.relative_to(out).parts[0] not in {"piper", "voices"})
     digest = hashlib.sha256()
     for a in assets[1:]:
@@ -161,5 +211,6 @@ if __name__ == "__main__":
     ap.add_argument("--pyodide", type=Path, help="folder with an extracted Pyodide core release")
     ap.add_argument("--cache", type=Path, help="folder that keeps downloads between builds")
     ap.add_argument("--no-piper", action="store_true", help="leave out the Piper engine and voices")
+    ap.add_argument("--no-pdf", action="store_true", help="leave out PDF import (the PyMuPDF package)")
     args = ap.parse_args()
-    build(Path(args.out), args.pyodide, args.cache, not args.no_piper)
+    build(Path(args.out), args.pyodide, args.cache, not args.no_piper, not args.no_pdf)
