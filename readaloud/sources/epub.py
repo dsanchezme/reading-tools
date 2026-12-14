@@ -65,6 +65,7 @@ class ParsedDoc:
     text_chars: int = 0
     links: int = 0
     lang: str = ""
+    title: str = ""  # the document's <title>
 
 
 class _XHTMLReader(HTMLParser):
@@ -210,6 +211,9 @@ class _XHTMLReader(HTMLParser):
                 clean_text("".join(self.note_buf.pop(frame.note_id, []))).split("\n")))
 
     def handle_data(self, data: str) -> None:
+        if self.stack and self.stack[-1].tag == "title":
+            self.doc.title += data
+            return
         if self._skipping():
             return
         nid = self._note()
@@ -324,9 +328,13 @@ def read_epub(path: str) -> Book:
             pending += blocks
             pending_src = pending_src or href
             continue
+        # a part without headings (a document split by pages) keeps its file's title
+        named = clean_text(doc.title)
+        named = named if named and named != book.title and not named.isdigit() else ""
         for part in _split_by_headings(blocks):
             part = pending + part
-            book.chapters.append(Chapter(title=_title(part) or posixpath.basename(href),
+            title = named if part[0].kind != HEADING and not pending else _title(part)
+            book.chapters.append(Chapter(title=title or posixpath.basename(href),
                                          blocks=part, source=pending_src or href))
             pending, pending_src = [], ""
     if pending:

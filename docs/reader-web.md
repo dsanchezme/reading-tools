@@ -1,6 +1,6 @@
 # Web reader (phone, offline)
 
-A web app that reads EPUB books aloud on a phone, tablet or computer. You install it from the browser, and after the first visit it works **without internet**. It is published for free with GitHub Pages at:
+A web app that reads EPUB books and PDFs aloud on a phone, tablet or computer. You install it from the browser, and after the first visit it works **without internet**. It is published for free with GitHub Pages at:
 
 **https://dsanchezme.github.io/reading-tools/**
 
@@ -10,14 +10,15 @@ A web app that reads EPUB books aloud on a phone, tablet or computer. You instal
 - The speech comes from a **Piper voice running inside the browser**, the same voices as `readaloud` on a computer. By default it is *Davefx* (Spain, male) with the same expressive settings as the desktop default; English books use *Ryan* (United States, male). The browser runs the same two steps as the desktop tool: [piper-phonemize](https://github.com/rhasspy/piper-phonemize) with eSpeak NG compiled to WebAssembly turns the text into phonemes, and [ONNX Runtime Web](https://onnxruntime.ai) runs the voice model. Both are free (MIT; eSpeak NG is GPL-3.0).
 - The audio is generated a few sentences ahead in a background worker and played as ordinary audio, a few sentences per piece, with the planned silences inside it. That is why it **keeps playing with the screen locked** and shows play/pause and chapter buttons on the lock screen and in the notification.
 - The phone's own voices (Web Speech API) are still available in the voice list, for other languages or when the Piper voice isn't downloaded. With them the browser stops speaking when the screen locks, so the app keeps the screen on.
+- **PDFs are converted on the device** with `pdf2epub`, the same converter as on the computer (PyMuPDF compiled for Pyodide, AGPL-3.0). It removes page headers and numbers, joins split words, finds the chapters, reads multi-column articles column by column, and cuts long documents without headings into parts named after their pages. The EPUB it makes is kept in the library, so the conversion happens once. A scanned PDF (pages that are only pictures) is refused with a message: it needs OCR first.
 - Books, your reading position and your settings stay on the device (IndexedDB and local storage). Nothing is uploaded anywhere.
-- A service worker stores the app, including the Python runtime (about 14 MB), on the first visit. The Piper engine and voice are downloaded only when you choose them (about 93 MB for Davefx, once), into their own storage that app updates don't touch.
+- A service worker stores the app, including the Python runtime (about 14 MB), on the first visit. The Piper engine and voice are downloaded only when you choose them (about 93 MB for Davefx, once), and the PDF library the first time you add a PDF (about 17 MB, once), into their own storage that app updates don't touch.
 
 ## Using it on a phone
 
 1. Open the address above in Chrome (Android) or Safari (iPhone).
 2. Install it: on Android, menu ⋮ → *Install app* / *Add to Home screen*; on iPhone, Share → *Add to Home Screen*.
-3. Tap **+ Add an EPUB book** and pick the file. Convert PDFs first with `pdf2epub`.
+3. Tap **+ Add a book (EPUB or PDF)** and pick the file. The first PDF takes longer (the converter is downloaded and prepared, about half a minute); later ones take a few seconds, a little more for long books.
 4. Press ▶. Tap any paragraph to start reading from there. The current paragraph is highlighted and followed on screen.
 5. The first time you press ▶, the settings open with **Download voice** (about 93 MB; use Wi-Fi). After that the voice works offline.
 6. In ⚙ you can also pick one of the device's voices (*Show all device voices* lists every one), try a voice with **Listen**, and set the speed, the pause length, footnotes, and whether the screen stays on with device voices.
@@ -32,7 +33,7 @@ A web app that reads EPUB books aloud on a phone, tablet or computer. You instal
 
 - Screen locked: with a Piper voice, Android (Chrome, and the installed app) keeps playing. On iPhone, Safari may pause web audio some time after the screen locks, especially in the installed app; if that happens, use the lock-screen play button or keep the screen on. Device voices always stop with the screen locked.
 - The download is large (the engine with every eSpeak NG language, about 29 MB, plus the voice). Storage is requested as persistent so the browser doesn't delete it, but clearing the site's data removes it.
-- Only EPUB. PDFs need `pdf2epub` first.
+- EPUB and PDF. Scanned PDFs need OCR first (for example `ocrmypdf` on a computer). The phone doesn't run the proofreading pass (`pdf2epub --proofread` needs Java); for a book worth polishing, convert it on a computer.
 
 ## Development
 

@@ -15,7 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .convert import convert, load_config
+from .convert import NoTextError, convert, load_config
 
 
 def find_epubcheck() -> list[str] | None:
@@ -55,9 +55,13 @@ def main(argv: list[str] | None = None) -> int:
 
     out = args.output or str(Path(args.pdf).with_suffix(".epub"))
     report_dir = None if args.no_report else (args.report or str(Path(out).with_suffix("")) + ".report")
-    rep = convert(args.pdf, out, load_config(args.config), report_dir,
-                  title=args.title, author=args.author, language=args.lang,
-                  proofread=args.proofread, languagetool=args.languagetool)
+    try:
+        rep = convert(args.pdf, out, load_config(args.config), report_dir,
+                      title=args.title, author=args.author, language=args.lang,
+                      proofread=args.proofread, languagetool=args.languagetool)
+    except NoTextError as err:
+        print(err, file=sys.stderr)
+        return 2
 
     print(f"EPUB: {out}")
     if report_dir:

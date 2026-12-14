@@ -51,6 +51,9 @@ class Line:
     # filled in by analysis
     role: str = "body"
     marker_spans: set[int] = field(default_factory=set)
+    # multi-column pages: the column's (left, right) edges, and the line's place in reading order
+    col: tuple[float, float] | None = None
+    order: tuple = ()
 
     @property
     def text(self) -> str:
@@ -98,6 +101,7 @@ class Image:
     ext: str
     width: int
     height: int
+    order: tuple = ()
 
 
 @dataclass
@@ -145,11 +149,114 @@ def extract(pdf_path: str) -> tuple[list[Page], dict]:
                 xs0 = min(sp.x0 for sp in spans if sp.text.strip())
                 xs1 = max(sp.x1 for sp in spans if sp.text.strip())
                 lines.append(Line(pno, spans, xs0, min(sp.y0 for sp in spans), xs1, max(sp.y1 for sp in spans)))
-        lines = _merge_same_baseline(lines)
+        lines = _reading_order(lines, images)
         pages.append(Page(pno, page.rect.width, page.rect.height, lines, images))
     meta = dict(doc.metadata or {})
     doc.close()
     return pages, meta
+
+
+# ------------------------------------------------------------------ columns
+def find_columns(lines: list[Line]) -> list[tuple[float, float]]:
+    """The text columns of a page, left to right: one (x0, x1) span per column, or a single one.
+
+    A gutter is a vertical strip that no narrow line crosses (lines spanning the
+    columns, like a title or an abstract, are left out of the count), with enough
+    lines filling the space on each side of it. Works for 2 or more columns."""
+    if len(lines) < 10:
+        return [(min((l.x0 for l in lines), default=0.0), max((l.x1 for l in lines), default=0.0))]
+    lo, hi = min(l.x0 for l in lines), max(l.x1 for l in lines)
+    extent = hi - lo
+    narrow = [l for l in lines if l.x1 - l.x0 < 0.6 * extent]
+    if len(narrow) < 10:
+        return [(lo, hi)]
+    n = int(extent) + 1
+    cover = [0] * n
+    for l in narrow:
+        for x in range(max(0, int(l.x0 - lo)), min(n, int(l.x1 - lo) + 1)):
+            cover[x] += 1
+    limit = max(2, len(narrow) // 25)  # a few lines may stick out into the gutter
+    gutters, start = [], None
+    for x in range(n + 1):
+        empty = x < n and cover[x] <= limit
+        if empty and start is None:
+            start = x
+        elif not empty and start is not None:
+            if start > 0 and x < n and x - start >= 6:
+                gutters.append((lo + start, lo + x))
+            start = None
+    while gutters:
+        edges = [lo] + [g for gut in gutters for g in gut] + [hi]
+        cols = [(edges[i], edges[i + 1]) for i in range(0, len(edges), 2)]
+        # columns of running text: each a real share of the width (not a list of page numbers)
+        if all(b - a >= 0.18 * extent and _is_column((a, b), narrow) for a, b in cols):
+            # snap each column to the lines it holds
+            out = []
+            for a, b in cols:
+                inside = [l for l in narrow if l.x0 >= a - 1 and l.x1 <= b + 1]
+                out.append((min(l.x0 for l in inside), max(l.x1 for l in inside)))
+            return out
+        gutters.remove(min(gutters, key=lambda g: g[1] - g[0]))
+    return [(lo, hi)]
+
+
+def _is_column(col: tuple[float, float], lines: list[Line]) -> bool:
+    """Enough lines that fill most of the column's width (running text, not a few stray labels)."""
+    a, b = col
+    inside = [l for l in lines if l.x0 >= a - 1 and l.x1 <= b + 1]
+    if len(inside) < 5 or len(inside) < 0.12 * len(lines):
+        return False
+    full = [l for l in inside if l.x1 - l.x0 >= 0.6 * (b - a)]
+    return len(full) >= 0.4 * len(inside)
+
+
+def _column_of(x0: float, x1: float, cols: list[tuple[float, float]]) -> int | None:
+    """The column a box sits in, or None when it spans several (or sits in a gutter)."""
+    hits = [i for i, (a, b) in enumerate(cols) if x0 < b - 2 and x1 > a + 2]
+    if len(hits) == 1:
+        a, b = cols[hits[0]]
+        if x0 >= a - 0.25 * (b - a) and x1 <= b + 0.25 * (b - a):
+            return hits[0]
+    return None
+
+
+def _reading_order(lines: list[Line], images: list[Image]) -> list[Line]:
+    """Rebuild visual rows and put lines (and images) in reading order.
+
+    On a multi-column page, lines that span the columns (a title, an abstract, a
+    wide figure) cut the page into bands; within each band the columns are read
+    one after another, left to right."""
+    cols = find_columns(lines)
+    if len(cols) == 1:
+        rows = _merge_same_baseline(lines)
+        for i, ln in enumerate(rows):
+            ln.order = (0, 0, ln.baseline, i)
+        for im in images:
+            im.order = (0, 0, im.bbox[1], -1)
+        return rows
+    groups: dict[int | None, list[Line]] = {}
+    for ln in lines:
+        groups.setdefault(_column_of(ln.x0, ln.x1, cols), []).append(ln)
+    spanning = _merge_same_baseline(groups.pop(None, []))
+    cuts = sorted(ln.y1 for ln in spanning)
+
+    def band(y: float) -> int:
+        return sum(1 for c in cuts if c <= y + 1)
+
+    rows: list[Line] = []
+    for i, ln in enumerate(sorted(spanning, key=lambda l: l.y0)):
+        ln.order = (band(ln.y0), len(cols), ln.y0, 0)
+        rows.append(ln)
+    for c, group in groups.items():
+        for ln in _merge_same_baseline(group):
+            ln.col = cols[c]
+            ln.order = (band(ln.y0), c, ln.y0, 0)
+            rows.append(ln)
+    for im in images:
+        c = _column_of(im.bbox[0], im.bbox[2], cols)
+        im.order = (band(im.bbox[1]), len(cols) if c is None else c, im.bbox[1], -1)
+    rows.sort(key=lambda l: l.order)
+    return rows
 
 
 def _merge_same_baseline(lines: list[Line]) -> list[Line]:
