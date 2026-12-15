@@ -171,3 +171,10 @@ def test_bridge_reports_numbering_and_follows_the_books_choice(tmp_path):
     json.loads(bridge.open_book(epub, json.dumps({"numbers": "read"})))
     printed = json.loads(bridge.chapter(0))["blocks"]
     assert printed[1]["text"].startswith("1. Diez") and printed[2]["text"].startswith("2. así")
+
+
+def test_piper_worker_renews_the_phonemizer():
+    """piper-phonemize's WebAssembly module breaks after about 80 runs; the worker must renew it well before."""
+    src = (ROOT / "web" / "piper-worker.js").read_text(encoding="utf-8")
+    runs = int(re.search(r"RUNS_PER_MODULE = (\d+)", src).group(1))
+    assert 0 < runs < 80
