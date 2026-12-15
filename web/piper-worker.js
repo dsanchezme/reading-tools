@@ -12,7 +12,12 @@
 /* global ort, createPiperPhonemize */
 importScripts("piper/ort.wasm.min.js", "piper/piper_phonemize.js");
 
-let phonemizer = null;   // the eSpeak NG module, created once
+let phonemizer = null;   // the eSpeak NG module
+let calls = 0;           // runs of the current module
+// piper-phonemize is a command-line program compiled to WebAssembly and run once per sentence. Its
+// module breaks after about 80 runs ("RuntimeError: null function"), which used to stop the reading
+// for good part-way through a chapter. A fresh module (about 0.1 s) every few dozen sentences avoids it.
+const RUNS_PER_MODULE = 40;
 let pending = null;      // resolves with the phoneme ids printed by the current call
 let session = null;
 let voice = null;        // {config, noise_scale, noise_w}
@@ -28,7 +33,20 @@ async function getPhonemizer() {
 }
 
 async function phonemeIds(text) {
+  if (calls >= RUNS_PER_MODULE) { phonemizer = null; calls = 0; }
+  try {
+    return await runPhonemizer(text);
+  } catch (err) {
+    // a broken module: start a fresh one and try the sentence once more
+    phonemizer = null;
+    calls = 0;
+    return runPhonemizer(text);
+  }
+}
+
+async function runPhonemizer(text) {
   const mod = await getPhonemizer();
+  calls++;
   return new Promise((resolve, reject) => {
     pending = { resolve, reject };
     mod.callMain(["-l", voice.config.espeak.voice, "--input", JSON.stringify([{ text }]),

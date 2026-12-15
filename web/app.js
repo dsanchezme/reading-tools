@@ -167,6 +167,19 @@ function piperEngine(v) {
         else { piper.voiceId = null; piper.onReady.reject(new Error(m.message)); }
       }
     };
+    // the worker itself died (out of memory on a phone…): fail what it was doing and start a new one
+    // at the next sentence (playPiper reloads the voice)
+    piper.worker.onerror = (e) => {
+      console.error("piper worker crashed", e.message);
+      const jobs = [...piper.jobs.values()];
+      piper.jobs.clear();
+      piper.worker.terminate();
+      piper.worker = null;
+      if (piper.voiceId && piper.onReady) piper.onReady.reject(new Error("the voice engine stopped"));
+      piper.voiceId = null;
+      state.player.pending.clear();
+      jobs.forEach((j) => j.reject(new Error("the voice engine stopped")));
+    };
   }
   piper.voiceId = v.id;
   piper.ready = new Promise((resolve, reject) => { piper.onReady = { resolve, reject }; });
@@ -187,7 +200,9 @@ function piperCancel(ids) { if (piper.worker && ids.length) piper.worker.postMes
 
 // 16-bit WAV with the planned silence after each piece
 function toWav(pieces, rate) {
-  const n = pieces.reduce((k, p) => k + p.samples.length + Math.round((p.pause / 1000) * rate), 0);
+  // never an empty file (a sentence with nothing to say and no pause): browsers refuse to play it
+  const n = Math.max(Math.round(rate * 0.05),
+                     pieces.reduce((k, p) => k + p.samples.length + Math.round((p.pause / 1000) * rate), 0));
   const view = new DataView(new ArrayBuffer(44 + n * 2));
   const str = (o, t) => { for (let i = 0; i < t.length; i++) view.setUint8(o + i, t.charCodeAt(i)); };
   str(0, "RIFF"); view.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt ");
@@ -215,11 +230,15 @@ class PiperPlayer {
     this.pending = new Map();  // key → promise of samples
   }
   key(u, opts) { return `${u[0]}|${(u[3] * opts.speed).toFixed(3)}`; }
+  // The samples of one utterance. A sentence the engine can't say (an error in the phonemizer or
+  // the model) becomes silence instead of stopping the reading.
   get(u, opts) {
     const k = this.key(u, opts);
     if (!this.pending.has(k)) {
-      const p = piperSynth(u[0], u[3] * opts.speed);
-      p.then(() => { p.settled = true; }, () => this.pending.delete(k));
+      const job = piperSynth(u[0], u[3] * opts.speed);
+      const p = job.catch((err) => { console.warn("piper: skipped a sentence:", u[0], err); return null; });
+      p.jobId = job.jobId;
+      p.then(() => { p.settled = true; });
       this.pending.set(k, p);
     }
     return this.pending.get(k);
@@ -239,6 +258,11 @@ class PiperPlayer {
     this.audio.src = this.silence;
     this.audio.play().catch(() => {});
   }
+  // A new reading speed takes effect at once: the piece playing now is sped up or slowed down
+  // (pitch kept), and the following ones are generated at the new speed.
+  setSpeed(speed) {
+    if (this.chunkSpeed) this.audio.playbackRate = Math.max(0.5, Math.min(2.5, speed / this.chunkSpeed));
+  }
   cancel() {
     this.generation++;
     this.cancelling = true;
@@ -257,14 +281,18 @@ class PiperPlayer {
       const p = this.get(utts[i], opts);
       if (i > from && (!p.settled || seconds > 20 || pieces.length >= 12)) break;
       const samples = await p;
-      if (gen !== this.generation) return { ok: false, count: 0 };
+      if (gen !== this.generation) return { ok: false, cancelled: true, count: 0 };
       const pause = utts[i][2] * opts.pauses;
       pieces.push({ samples: samples || new Float32Array(0), pause, gain: utts[i][5] || 0, start: seconds });
       seconds += (samples ? samples.length : 0) / piper.sampleRate + pause / 1000;
     }
     const url = URL.createObjectURL(toWav(pieces, piper.sampleRate));
     const a = this.audio;
+    this.chunkSpeed = opts.speed;
+    a.preservesPitch = true;
+    a.playbackRate = 1;
     let external = false;
+    let watchdog = null;
     const ok = await new Promise((resolve) => {
       let shown = -1;
       const show = () => {
@@ -275,10 +303,20 @@ class PiperPlayer {
       let started = false;
       this.finish = (result) => {
         this.finish = null;
+        clearInterval(watchdog);
         a.ontimeupdate = a.onended = a.onerror = a.onpause = null;
         resolve(result);
       };
       a.ontimeupdate = show;
+      // the audio says it is playing but doesn't move (a stalled decoder, a lost audio focus that
+      // fired no event): give up on this piece after a while so the reading starts it again
+      let last = -1, still = 0;
+      watchdog = setInterval(() => {
+        if (!started || a.paused) return;
+        still = a.currentTime === last ? still + 1 : 0;
+        last = a.currentTime;
+        if (still >= 8 && this.finish) { console.warn("piper: playback stalled"); this.finish(false); }
+      }, 1000);
       a.onended = () => this.finish && this.finish(gen === this.generation);
       a.onerror = () => this.finish && this.finish(false);
       a.src = url;
@@ -294,7 +332,7 @@ class PiperPlayer {
       });
     });
     URL.revokeObjectURL(url);
-    return { ok, count: pieces.length, external };
+    return { ok, count: pieces.length, external, cancelled: gen !== this.generation };
   }
 }
 
@@ -570,20 +608,41 @@ async function playPiper(voice) {
     return;
   }
   setStatus("");
-  const opts = { speed: state.settings.speed, pauses: state.settings.pauses };
-  while (state.playing) {
-    const utts = state.chapter.utterances;
-    if (state.pos >= utts.length) {
-      if (state.chapter.index + 1 >= state.book.chapters.length) { stop(); break; }
-      loadChapter(state.chapter.index + 1, 0);
-      continue;
+  let failures = 0;
+  try {
+    while (state.playing) {
+      const utts = state.chapter.utterances;
+      if (state.pos >= utts.length) {
+        if (state.chapter.index + 1 >= state.book.chapters.length) { stop(); break; }
+        loadChapter(state.chapter.index + 1, 0);
+        continue;
+      }
+      if (piper.voiceId !== voice.id) await piperEngine(voice);  // the engine was restarted
+      // read the settings for every piece, so a change of speed or pauses applies without a restart
+      const opts = { speed: state.settings.speed, pauses: state.settings.pauses };
+      const from = state.pos;
+      const r = await state.player.playChunk(utts, from, opts, (i) => { state.pos = i; highlight(); });
+      if (r.external) { stop(); break; }  // paused by the phone: keep the buttons in step with the audio
+      if (r.cancelled || !state.playing || utts !== state.chapter.utterances) break;
+      if (!r.ok) {
+        // the piece didn't play (an audio error or a stall): try it again, then move past it
+        failures++;
+        console.warn("piper: a piece did not play, attempt", failures);
+        if (failures >= 3) {
+          state.pos = Math.max(state.pos, from + 1);
+          failures = 0;
+        }
+        continue;
+      }
+      failures = 0;
+      state.pos = from + r.count;
+      savePosition();
     }
-    const from = state.pos;
-    const r = await state.player.playChunk(utts, from, opts, (i) => { state.pos = i; highlight(); });
-    if (r.external) { stop(); break; }  // keep the buttons in step with the audio
-    if (!r.ok || !state.playing || utts !== state.chapter.utterances) break;
-    state.pos = from + r.count;
-    savePosition();
+  } catch (err) {
+    // never leave the play button showing "playing" with nothing playing
+    console.error(err);
+    stop();
+    setStatus("The reading stopped: " + err.message + ". Press play to continue.");
   }
 }
 
@@ -825,10 +884,13 @@ function bindSettings() {
   $("pauses").value = s.pauses; $("pauses-out").value = `${Number(s.pauses).toFixed(1)}×`;
   $("notes").checked = s.notes; $("wake").checked = s.wake;
   const save = () => store.set("settings", s);
-  $("speed").oninput = (e) => { s.speed = +e.target.value; $("speed-out").value = `${s.speed.toFixed(2)}×`; save(); };
+  $("speed").oninput = (e) => {
+    s.speed = +e.target.value; $("speed-out").value = `${s.speed.toFixed(2)}×`; save();
+    if (state.playing) state.player.setSpeed(s.speed);
+  };
   $("pauses").oninput = (e) => { s.pauses = +e.target.value; $("pauses-out").value = `${s.pauses.toFixed(1)}×`; save(); };
   $("wake").onchange = (e) => { s.wake = e.target.checked; save(); };
-  $("voice").onchange = async (e) => { s.voice = e.target.value; save(); await voiceHint(); preview(); };
+  $("voice").onchange = async (e) => { s.voice = e.target.value; save(); voiceChanged = true; await voiceHint(); preview(); };
   $("download").onclick = (e) => { e.preventDefault(); download(); };
   $("all-voices").onchange = (e) => { s.allVoices = e.target.checked; save(); fillVoices(); };
   $("preview").onclick = (e) => { e.preventDefault(); preview(); };
@@ -854,8 +916,13 @@ function bindSettings() {
     if (f) runReprocess(f);
   };
   $("settings-btn").onclick = openSettings;
-  // changes to speed and voice take effect at the next sentence
-  $("settings").addEventListener("close", () => { if (state.playing) { stop(); play(); } });
+  // speed and pauses apply while reading (see playPiper); a new voice starts again from the current sentence
+  let voiceChanged = false;
+  $("settings").addEventListener("close", () => {
+    const usesDeviceVoice = !selectedVoice().piper;
+    if (state.playing && (voiceChanged || usesDeviceVoice)) { stop(); play(); }
+    voiceChanged = false;
+  });
 }
 
 // ------------------------------------------------------------------ start
