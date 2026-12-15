@@ -362,14 +362,30 @@ function convertPdf(file, data) {
   });
 }
 
+// version of the PDF converter in this build: books imported from a PDF are converted again
+// (from the PDF kept with them) when it changes, so they get the converter's improvements
+let pdfVersion = null;
+async function converterVersion() {
+  if (pdfVersion === null) {
+    try { pdfVersion = await (await fetch("py/pdf-version.json")).json(); } catch { pdfVersion = ""; }
+  }
+  return pdfVersion;
+}
+
+async function pdfToEpub(file, pdf) {
+  const cached = await caches.has("pdf-files") && (await (await caches.open("pdf-files")).keys()).length > 0;
+  setStatus(cached ? "Preparing the PDF converter…"
+                   : "Downloading the PDF converter (about 17 MB, only the first time)…");
+  return convertPdf(file, pdf.slice());  // the copy goes to the worker; the original is kept
+}
+
 async function addFile(file) {
   let data = new Uint8Array(await file.arrayBuffer());
   let notes = [];
+  let pdf = null;
   if (isPdf(file)) {
-    const cached = await caches.has("pdf-files") && (await (await caches.open("pdf-files")).keys()).length > 0;
-    setStatus(cached ? "Preparing the PDF converter…"
-                     : "Downloading the PDF converter (about 17 MB, only the first time)…");
-    const result = await convertPdf(file, data);
+    pdf = data;
+    const result = await pdfToEpub(file, pdf);
     data = result.epub;
     notes = result.notes || [];
   }
@@ -377,23 +393,48 @@ async function addFile(file) {
   const id = `${info.title}|${info.author}|${data.length}`;
   const existing = await books.get(id);
   await books.put({ ...(existing || {}), id, title: info.title, author: info.author, data,
-                    chapters: info.chapters.length, added: Date.now(), source: isPdf(file) ? "pdf" : "epub" });
+                    chapters: info.chapters.length, added: Date.now(), source: pdf ? "pdf" : "epub",
+                    ...(pdf ? { pdf, pdfName: file.name, converter: await converterVersion() } : {}) });
   await openBook(id);
   if (notes.length) setStatus(notes.join(" "));
 }
 
-function parseBook(data) {
+// Convert a book that came from a PDF again: with the PDF kept with it, or with `file` (books added
+// before the app kept the PDF). The reading position stays.
+async function reprocess(id, file = null) {
+  const rec = await books.get(id);
+  let pdf = rec.pdf;
+  if (file) pdf = new Uint8Array(await file.arrayBuffer());
+  if (!pdf) throw new Error("the original PDF isn't stored with this book");
+  const result = await pdfToEpub(file || { name: rec.pdfName || rec.title + ".pdf" }, pdf);
+  rec.data = result.epub;
+  rec.pdf = pdf;
+  rec.pdfName = (file && file.name) || rec.pdfName;
+  rec.source = "pdf";
+  rec.converter = await converterVersion();
+  const info = parseBook(rec.data, rec);
+  rec.chapters = info.chapters.length;
+  await books.put(rec);
+  setStatus("");
+  return result.notes || [];
+}
+
+function parseBook(data, rec = null) {
   py.pyodide.FS.writeFile("/tmp/book.epub", data);
-  const settings = { notes: state.settings.notes ? "inline" : "skip" };
+  const settings = { notes: state.settings.notes ? "inline" : "skip", numbers: (rec && rec.numbers) || "skip" };
   return JSON.parse(py.bridge.open_book("/tmp/book.epub", JSON.stringify(settings), "{}"));
 }
 
 // ------------------------------------------------------------------ reader
 async function openBook(id) {
-  const rec = await books.get(id);
+  let rec = await books.get(id);
   setStatus("Opening…");
-  const info = parseBook(rec.data);
-  state.book = { ...info, id };
+  if (rec.pdf && rec.converter !== (await converterVersion())) {
+    // the converter improved since this PDF was added
+    try { await reprocess(id); rec = await books.get(id); } catch (err) { console.warn("reprocess", err); }
+  }
+  const info = parseBook(rec.data, rec);
+  state.book = { ...info, id, source: rec.source || "epub", hasPdf: !!rec.pdf, numbers: rec.numbers || "skip" };
   rec.opened = Date.now();
   await books.put(rec);
   $("library").hidden = true;
@@ -713,7 +754,47 @@ async function preview() {
   synth.speak(ut);
 }
 
-function openSettings() { fillVoices(); $("settings").showModal(); }
+function openSettings() { fillBookSettings(); fillVoices(); $("settings").showModal(); }
+
+// Settings of the open book: numbered paragraphs, and converting a PDF again.
+function fillBookSettings() {
+  const b = state.book;
+  $("book-settings").hidden = !b || (!b.numbered && b.source !== "pdf");
+  if (!b) return;
+  $("numbers-row").hidden = !b.numbered;
+  $("numbers").checked = b.numbers === "read";
+  $("reprocess-row").hidden = b.source !== "pdf";
+  $("reprocess-hint").textContent = b.hasPdf
+    ? "Converts the PDF again with the current version of the app. Your place in the book is kept."
+    : "This book was added before the app kept PDFs: choose the same PDF again to convert it. Your place is kept.";
+}
+
+// reopen the book after a change to how it is read, at the same chapter and about the same place
+async function reopen() {
+  const ch = state.chapter ? state.chapter.index : 0;
+  const frac = state.chapter && state.chapter.utterances.length ? state.pos / state.chapter.utterances.length : 0;
+  stop();
+  await openBook(state.book.id);
+  const index = Math.min(ch, state.book.chapters.length - 1);
+  loadChapter(index, 0);
+  state.pos = Math.min(state.chapter.utterances.length - 1, Math.round(frac * state.chapter.utterances.length));
+  highlight();
+  savePosition();
+}
+
+async function runReprocess(file = null) {
+  $("reprocess").disabled = true;
+  $("settings").close();
+  try {
+    const notes = await reprocess(state.book.id, file);
+    await reopen();
+    setStatus(notes.length ? notes.join(" ") : "Converted again.");
+  } catch (err) {
+    setStatus("Could not convert the PDF: " + err.message);
+  } finally {
+    $("reprocess").disabled = false;
+  }
+}
 
 function bindSettings() {
   const s = state.settings;
@@ -731,6 +812,22 @@ function bindSettings() {
   $("notes").onchange = async (e) => {
     s.notes = e.target.checked; save();
     if (state.book) { const ch = state.chapter.index; const pos = state.pos; stop(); await openBook(state.book.id); loadChapter(ch, pos); }
+  };
+  $("numbers").onchange = async (e) => {
+    const rec = await books.get(state.book.id);
+    rec.numbers = e.target.checked ? "read" : "skip";
+    await books.put(rec);
+    await reopen();
+  };
+  $("reprocess").onclick = (e) => {
+    e.preventDefault();
+    if (state.book.hasPdf) runReprocess();
+    else $("reprocess-file").click();
+  };
+  $("reprocess-file").onchange = (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (f) runReprocess(f);
   };
   $("settings-btn").onclick = openSettings;
   // changes to speed and voice take effect at the next sentence
@@ -767,7 +864,7 @@ async function main() {
   }
   setStatus("");
   await showLibrary();
-  window.__reader = { state, play, stop, step, addFile, openBook, piper, selectedVoice, piperInstalled };  // used by the automated tests
+  window.__reader = { state, play, stop, step, addFile, openBook, reprocess, books, piper, selectedVoice, piperInstalled };  // used by the automated tests
 }
 
 main();

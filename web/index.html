@@ -47,6 +47,18 @@
       <label>Pauses <input id="pauses" type="range" min="0.5" max="1.6" step="0.1" value="1"> <output id="pauses-out">1.0×</output></label>
       <label class="check"><input id="notes" type="checkbox" checked> Read footnotes</label>
       <label class="check"><input id="wake" type="checkbox" checked> Keep the screen on with device voices</label>
+      <fieldset id="book-settings" hidden>
+        <legend>This book</legend>
+        <div id="numbers-row" hidden>
+          <label class="check"><input id="numbers" type="checkbox"> Read paragraph numbers</label>
+          <p class="hint">Off: the numbers are left out and the text reads straight through. On: each numbered paragraph is shown and read with its number.</p>
+        </div>
+        <div id="reprocess-row" hidden>
+          <button id="reprocess" type="button" class="secondary">Convert the PDF again</button>
+          <input id="reprocess-file" type="file" accept=".pdf,application/pdf" hidden>
+          <p class="hint" id="reprocess-hint"></p>
+        </div>
+      </fieldset>
       <button value="close">Done</button>
     </form>
   </dialog>

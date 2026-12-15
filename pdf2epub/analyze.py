@@ -193,6 +193,25 @@ def _remove_furniture(pages: list[Page], layout: Layout, config: dict) -> None:
             else:
                 keep.append(ln)
         p.lines = keep
+    _remove_repeated_images(pages, layout)
+
+
+def _remove_repeated_images(pages: list[Page], layout: Layout) -> None:
+    """A logo or decoration printed at the same place on most pages is page furniture too."""
+    import hashlib
+
+    def key(im) -> tuple:
+        return (hashlib.sha1(im.data).hexdigest(), tuple(round(v / 4) for v in im.bbox))
+
+    seen: Counter = Counter(k for p in pages for k in {key(im) for im in p.images})
+    threshold = max(3, int(len(pages) * 0.5))
+    repeated = {k for k, n in seen.items() if n >= threshold}
+    if not repeated:
+        return
+    for p in pages:
+        kept = [im for im in p.images if key(im) not in repeated]
+        layout.removed_furniture["[repeated image]"] += len(p.images) - len(kept)
+        p.images = kept
 
 
 def _classify_pages(pages: list[Page], layout: Layout, config: dict) -> None:

@@ -148,6 +148,7 @@ def test_site_downloads_the_pdf_library_only_when_needed(tmp_path):
     assert name not in sw and '"pdf-worker.js"' in sw and '"py/pdf_bridge.py"' in sw
     modules = json.loads((out / "py" / "pdf-manifest.json").read_text())
     assert all((out / "py" / m).exists() for m in modules)
+    assert len(json.loads((out / "py" / "pdf-version.json").read_text())) == 12
     # every pdf2epub module the converter imports is shipped
     shipped = {m.removeprefix("pdf2epub/").removesuffix(".py") for m in modules if m.startswith("pdf2epub/")}
     imported = set()
@@ -155,3 +156,18 @@ def test_site_downloads_the_pdf_library_only_when_needed(tmp_path):
         if m.startswith("pdf2epub/"):
             imported |= set(re.findall(r"^from \.(\w+) import", (ROOT / m).read_text(), re.M))
     assert imported <= shipped
+
+
+def test_bridge_reports_numbering_and_follows_the_books_choice(tmp_path):
+    import make_documents
+
+    make_documents.numbered_list(str(tmp_path / "v.pdf"))
+    epub = json.loads(_pdf_bridge().convert_pdf(str(tmp_path / "v.pdf"), str(tmp_path / "v.epub")))["epub"]
+    bridge = _bridge()
+    info = json.loads(bridge.open_book(epub, json.dumps({"numbers": "skip"})))
+    assert info["numbered"]
+    joined = json.loads(bridge.chapter(0))["blocks"]
+    assert joined[1]["text"].startswith("Diez años") and "pueblos, así como brotó" in joined[1]["text"]
+    json.loads(bridge.open_book(epub, json.dumps({"numbers": "read"})))
+    printed = json.loads(bridge.chapter(0))["blocks"]
+    assert printed[1]["text"].startswith("1. Diez") and printed[2]["text"].startswith("2. así")

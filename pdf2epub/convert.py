@@ -36,6 +36,26 @@ def check_text_layer(pages) -> None:
                           "and add it again.")
 
 
+# titles that a program wrote into the PDF for its own file, not the document's title
+_FILE_TITLE_RE = re.compile(r"^(?:Microsoft (?:Word|PowerPoint|Excel)|Word|PowerPoint)\s*-\s*|"
+                            r"\.(?:docx?|odt|rtf|pptx?|xlsx?|pages|txt|indd|qxd|tex|pdf)\s*$|^untitled$|^sin título$",
+                            re.IGNORECASE)
+
+
+def _usable_title(title: str | None) -> str:
+    title = (title or "").strip()
+    return "" if not title or _FILE_TITLE_RE.search(title) else title
+
+
+def _first_heading(sections) -> str:
+    for sec in sections:
+        for b in sec.blocks:
+            if b.kind == "heading" and b.level == 1:
+                from .structure import heading_plain
+                return heading_plain(b)
+    return ""
+
+
 def detect_language(text: str) -> str:
     words = Counter(re.findall(r"[a-záéíóúñçàèìòùâêîôûãõäëïöü]+", text.lower()))
     scores = {lang: sum(words[w] for w in set(ws)) for lang, ws in STOPWORDS.items()}
@@ -94,7 +114,8 @@ def convert(pdf: str, out: str, config: dict | None = None, report_dir: str | No
     sample = " ".join(ln.text for ln in all_lines[:3000])
     meta_cfg = config.get("metadata", {})
     meta = Meta(
-        title=title or meta_cfg.get("title") or (pdf_meta.get("title") or "").strip() or Path(pdf).stem,
+        title=title or meta_cfg.get("title") or _usable_title(pdf_meta.get("title")) or _first_heading(sections)
+        or Path(pdf).stem.strip(),
         author=author or meta_cfg.get("author") or (pdf_meta.get("author") or "").strip() or "Unknown",
         language=language or meta_cfg.get("language") or detect_language(sample),
         date=meta_cfg.get("date", ""),
