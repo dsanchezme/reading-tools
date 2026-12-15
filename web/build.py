@@ -38,7 +38,7 @@ PYODIDE_FILES = ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_std
 # readaloud modules the planner needs; audio, engines and rendering stay on the computer
 PY_MODULES = ["readaloud/__init__.py", "readaloud/document.py", "readaloud/prosody.py", "readaloud/delivery.py",
               "readaloud/names.py", "readaloud/numbering.py",
-              "readaloud/lang/__init__.py", "readaloud/lang/numbers.py",
+              "readaloud/lang/__init__.py", "readaloud/lang/numbers.py", "readaloud/lang/abbreviations.py",
               "readaloud/sources/__init__.py", "readaloud/sources/epub.py"]
 # pdf2epub, for adding PDFs on the phone (run in a worker, with the PyMuPDF package of Pyodide)
 PDF_MODULES = ["pdf2epub/__init__.py", "pdf2epub/analyze.py", "pdf2epub/convert.py", "pdf2epub/epub.py",

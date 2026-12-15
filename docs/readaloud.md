@@ -21,7 +21,8 @@ Modern neural voices already handle intonation and word stress *inside* a senten
 | Footnotes | Read after the paragraph that cites them, introduced with "Nota:" (or at the end of the chapter, or skipped). |
 | Numbered paragraphs (`1. Diez años después…`, `2. así como brotó…`), as in scripture or the Nican Mopohua | Detected when most paragraphs open with numbers that follow each other. By default the numbers are left out and the pieces of a sentence the numbering split are joined, so it reads straight through. `--numbers read` (or `"numbers": "read"` in the settings) keeps each paragraph and reads its number. |
 | Numbers, dates, Roman numerals | `1070` → *mil setenta*; `21 años` → *veintiún años*; `Luis XIV` → *Luis catorce*; `Felipe II` → *Felipe segundo*; `siglo XII` → *siglo doce*; `1.º` → *primero*; `10:30` → *diez y media*. |
-| Abbreviations and initials | `Sr.` → *señor*, `S. Bernardo` → *san Bernardo*, `(N. del T.)` → *nota del traductor*; `S. J.` stays as letters. |
+| Abbreviations and initials | `Sr.` → *señor*, `Pbro.` → *presbítero*, `Ntra. Sra.` → *Nuestra Señora*, `S. Bernardo` → *san Bernardo*, `pág.` → *página*, `(N. del T.)` → *nota del traductor*; `S. J.` stays as letters. About 150 abbreviations per language (titles, church, military, references), in `readaloud/lang/abbreviations.py`. An expanded abbreviation never ends a sentence. Abbreviations the book uses that aren't in the list are named in the report, to add to the book's lexicon. |
+| Bible citations | `Jn 3,16` → *Juan tres, dieciséis*; `1 Co 13, 4-7` → *primera a los Corintios trece, cuatro al siete*. A book name is expanded only when a chapter number follows. |
 | Text in capitals | Read as words, not spelled out. |
 | Running heads, page numbers, tables of contents | Never read. PDFs first go through pdf2epub's layout analysis. |
 
@@ -126,7 +127,8 @@ readaloud/
                     skips navigation and printed tables of contents; folds part pages into the next chapter)
   sources/pdf.py    PDF → pdf2epub layout analysis → EPUB → listening model
   document.py       the listening model: Book → Chapter → Block
-  lang/             per-language rules: numbers, Roman numerals, abbreviations, capitals, foreign-word heuristic
+  lang/             per-language rules: numbers, Roman numerals, abbreviations (lang/abbreviations.py: titles,
+                    references, Bible books), capitals, foreign-word heuristic
   prosody.py        structure + punctuation → utterances with role, rate, loudness and pause (Profile holds every number)
   delivery.py       the narrator's cues (susurró, gritó, con la voz quebrada) → how each line is said
   names.py          foreign names → Spanish respellings for the book's lexicon

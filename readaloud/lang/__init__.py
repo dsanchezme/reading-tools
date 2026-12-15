@@ -20,21 +20,39 @@ LOWER = "a-záéíóúüñàèìòùâêîôûäëïöç"
 LETTER = UPPER + LOWER
 
 
+from .abbreviations import (EN_ABBREVIATIONS, EN_NAME_TITLES, EN_SCRIPTURE, ES_ABBREVIATIONS,  # noqa: E402
+                            ES_NAME_TITLES, ES_SCRIPTURE)
+
+
 class Language:
     code = "xx"
     note_label = "Note"
     dialogue_style = "quotes"  # "dash" (Spanish raya) or "quotes"
     abbreviations: dict[str, str] = {}
     name_titles: dict[str, str] = {}  # abbreviations only expanded before a capitalised name
+    scripture: dict[str, str] = {}  # books of the Bible, expanded only in a citation ("Jn 3,16")
     roman_keywords: set[str] = set()
     decimal = "."
     thousands = ","
     percent = "percent"
     and_word = "and"
+    range_word = "to"  # verses 4 to 7
 
     def __init__(self) -> None:
+        # "Hnos." and "hnos.", "Pbro." and "pbro.": the other initial case of each abbreviation too
+        table = dict(self.abbreviations)
+        for k, v in self.abbreviations.items():
+            if len(k) >= 4 and k[0].isalpha():
+                table.setdefault(k[0].swapcase() + k[1:], v)
+        self.abbreviations = table
         self._abbr_re = _alternation(self.abbreviations)
         self._title_re = _alternation(self.name_titles, before_name=True)
+        books = "|".join(re.escape(k).replace(r"\ ", r"\s?") for k in sorted(self.scripture, key=len, reverse=True))
+        # a book of the Bible followed by chapter and verse: "Mt 5,3", "1 Co 13, 4-7", "Jn. 3:16", "Sal 23;"
+        self._scripture_re = re.compile(
+            rf"(?<![{LETTER}\d])({books})\.?\s+(\d{{1,3}})(?:\s*[,:.]\s*(\d{{1,3}})(?:\s*[-–]\s*(\d{{1,3}}))?"
+            rf"|(?=\s*(?:[;)\]]|\.(?:\s|$)|$)))" if books else "(?!)")
+        self._scripture_keys = {re.sub(r"\s", "", k): v for k, v in self.scripture.items()}
         kw = "|".join(sorted(map(re.escape, self.roman_keywords), key=len, reverse=True)) or "(?!)"
         self._kw_roman_re = re.compile(rf"\b({kw})\s+([IVXLCDM]+)\b(?![{LETTER}])", re.I)
 
@@ -99,6 +117,20 @@ class Language:
             stats[f"abbreviation {m.group(1)}"] += 1
             return self.name_titles[m.group(1)]
 
+
+        def book(m: re.Match) -> str:
+            # "Juan 3, 16" (chapter, verse: not the decimal 3,16), "1 Co 13, 4-7" → "… 13, 4 al 7"
+            stats["scripture citations"] += 1
+            name = self._scripture_keys[re.sub(r"\s", "", m.group(1))]
+            out = f"{name} {m.group(2)}"
+            if m.group(3):
+                out += f", {m.group(3)}"
+            if m.group(4):
+                out += f" {self.range_word} {m.group(4)}"
+            return out
+
+        # citations first: "Mt. 5" is Matthew, not "Mount"
+        text = self._scripture_re.sub(book, text) if self.scripture else text
         text = self._abbr_re.sub(full, text) if self.abbreviations else text
 
         # initialisms: "S. J." → "S J", "O.C.S.O." → "O C S O"
@@ -207,22 +239,10 @@ class Spanish(Language):
     thousands = "."
     percent = "por ciento"
     and_word = "y"
-    abbreviations = {
-        "Sr.": "señor", "Sra.": "señora", "Srta.": "señorita", "Sres.": "señores", "Sras.": "señoras",
-        "Dr.": "doctor", "Dra.": "doctora", "Dres.": "doctores", "Dña.": "doña", "Dª": "doña",
-        "Ud.": "usted", "Uds.": "ustedes", "Vd.": "usted", "Vds.": "ustedes", "Sto.": "santo", "Sta.": "santa",
-        "Fr.": "fray", "Mons.": "monseñor", "Excmo.": "excelentísimo", "Excma.": "excelentísima",
-        "Ilmo.": "ilustrísimo", "Ilma.": "ilustrísima", "Rvdo.": "reverendo", "Rvda.": "reverenda",
-        "pág.": "página", "págs.": "páginas", "cap.": "capítulo", "caps.": "capítulos", "vol.": "volumen",
-        "núm.": "número", "nº": "número", "n.º": "número", "etc.": "etcétera", "p. ej.": "por ejemplo",
-        "ej.": "ejemplo", "aprox.": "aproximadamente", "a. C.": "antes de Cristo", "d. C.": "después de Cristo",
-        "a.C.": "antes de Cristo", "d.C.": "después de Cristo", "J. C.": "Jesucristo", "J.C.": "Jesucristo",
-        "N. del T.": "nota del traductor", "N. del E.": "nota del editor", "N. de la T.": "nota de la traductora",
-        "km": "kilómetros", "kg": "kilos", "cm": "centímetros", "mm": "milímetros", "Avda.": "avenida",
-        "c/": "calle", "art.": "artículo", "arts.": "artículos", "ed.": "edición", "trad.": "traducción",
-    }
-    name_titles = {"D.": "don", "S.": "san", "P.": "padre", "Hno.": "hermano", "Hna.": "hermana",
-                   "Mr.": "míster", "Mrs.": "mises", "St.": "saint"}
+    range_word = "al"
+    abbreviations = ES_ABBREVIATIONS
+    name_titles = ES_NAME_TITLES
+    scripture = ES_SCRIPTURE
     roman_keywords = {"capítulo", "capitulo", "parte", "libro", "tomo", "volumen", "siglo", "siglos", "acto",
                       "escena", "canto", "salmo", "lección", "sección", "artículo", "título", "anexo",
                       "apéndice"}
@@ -279,16 +299,9 @@ class English(Language):
     note_label = "Note"
     dialogue_style = "quotes"
     allow_regnal_i = False  # "I" is a pronoun far more often than a regnal number
-    abbreviations = {
-        "Mr.": "Mister", "Mrs.": "Missus", "Ms.": "Miz", "Dr.": "Doctor", "Prof.": "Professor",
-        "Rev.": "Reverend", "Fr.": "Father", "Jr.": "Junior", "Sr.": "Senior", "Mt.": "Mount",
-        "vs.": "versus", "etc.": "et cetera", "e.g.": "for example", "i.e.": "that is", "pp.": "pages",
-        "approx.": "approximately", "Vol.": "Volume", "vol.": "volume", "No.": "Number", "Ch.": "Chapter",
-        "ch.": "chapter", "Gen.": "General", "Col.": "Colonel", "Capt.": "Captain", "Lt.": "Lieutenant",
-        "Sgt.": "Sergeant", "Gov.": "Governor", "Sen.": "Senator", "Rep.": "Representative",
-        "B.C.": "B C", "A.D.": "A D", "a.m.": "A M", "p.m.": "P M",
-    }
-    name_titles = {"St.": "Saint"}
+    abbreviations = EN_ABBREVIATIONS
+    name_titles = EN_NAME_TITLES
+    scripture = EN_SCRIPTURE
     roman_keywords = {"chapter", "part", "book", "volume", "act", "scene", "canto", "psalm", "section",
                       "appendix", "article", "world war"}
     percent = "percent"

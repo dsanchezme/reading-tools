@@ -26,6 +26,41 @@ def foreign_words(book: Book, lang: Language, limit: int = 40) -> list[tuple[str
     return counts.most_common(limit)
 
 
+_ONSETS = {"bl", "br", "cl", "cr", "dr", "fl", "fr", "gl", "gr", "pl", "pr", "tr", "ch", "ll", "rr", "qu",
+           "th", "sh", "wh", "ph", "sc", "sk", "sl", "sm", "sn", "sp", "st", "sw", "tw", "wr", "kn"}
+
+
+def unknown_abbreviations(book: Book, lang: Language, limit: int = 30) -> list[tuple[str, int]]:
+    """Abbreviations the voice would read as a word ("Pbro." → "pbro"): short words with a final period
+    that never appear without it, and look like an abbreviation (no vowel, a cluster no word starts with,
+    or a lower-case word after the period, so it is not the end of a sentence). Add them to the lexicon."""
+    known = {k.rstrip(".") for k in (*lang.abbreviations, *lang.name_titles)}
+    dotted, after_lower, bare = Counter(), Counter(), Counter()
+    for ch in book.chapters:
+        for b in ch.blocks:
+            for text in [b.text, *b.notes]:
+                for m in re.finditer(rf"(?<![{LETTER}.])([{LETTER}]{{2,6}})(\.?)(?=(\s+\S)?)", text):
+                    w, dot = m.group(1), m.group(2)
+                    if not dot:
+                        bare[w.lower()] += 1
+                        continue
+                    dotted[w] += 1
+                    nxt = text[m.end():].lstrip()[:1]
+                    if nxt and nxt.islower():
+                        after_lower[w] += 1
+    out = []
+    for w, n in dotted.items():
+        lw = w.lower()
+        if w in known or bare[lw] or w.isupper():
+            continue
+        vowel = re.search("[aeiouáéíóúü]", lw)
+        odd_start = len(lw) > 2 and lw[0] not in "aeiouáéíóú" and lw[1] not in "aeiouáéíóúy" and lw[:2] not in _ONSETS
+        if not vowel or odd_start or after_lower[w]:
+            out.append((w + ".", n))
+    out.sort(key=lambda kv: -kv[1])
+    return out[:limit]
+
+
 def estimate_seconds(plan: Plan, rate: float = 1.0) -> float:
     total = 0.0
     for utts in plan.chapters:
@@ -56,6 +91,12 @@ def build(book: Book, plan: Plan, lang: Language, profile: Profile, voice: str, 
                        "message": "Words that look foreign to the voice's language. Add respellings to a "
                                   "lexicon file (--lexicon) if they sound wrong.",
                        "examples": [w for w, _ in fw[:10]]})
+    abbr = unknown_abbreviations(book, lang)
+    if abbr:
+        issues.append({"code": "unknown-abbreviations", "count": len(abbr),
+                       "message": "Abbreviations without a known reading; the voice would say them as words. "
+                                  "Add them to a lexicon file (--lexicon), e.g. {\"Pbro.\": \"presbítero\"}.",
+                       "examples": [w for w, _ in abbr[:10]]})
     return {
         "title": book.title, "author": book.author, "language": book.language, "voice": voice, "rate": rate,
         "words": book.words, "chapters": chapters, "dialogue_style": plan.dialogue_style,
