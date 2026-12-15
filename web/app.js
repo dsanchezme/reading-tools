@@ -759,11 +759,14 @@ function openSettings() { fillBookSettings(); fillVoices(); $("settings").showMo
 // Settings of the open book: numbered paragraphs, and converting a PDF again.
 function fillBookSettings() {
   const b = state.book;
-  $("book-settings").hidden = !b || (!b.numbered && b.source !== "pdf");
+  $("book-settings").hidden = !b;
   if (!b) return;
   $("numbers-row").hidden = !b.numbered;
   $("numbers").checked = b.numbers === "read";
   $("reprocess-row").hidden = b.source !== "pdf";
+  $("export-hint").textContent = b.source === "pdf"
+    ? "Saves the EPUB made from the PDF, to open it in another reader or keep a copy."
+    : "Saves this book's EPUB file.";
   $("reprocess-hint").textContent = b.hasPdf
     ? "Converts the PDF again with the current version of the app. Your place in the book is kept."
     : "This book was added before the app kept PDFs: choose the same PDF again to convert it. Your place is kept.";
@@ -780,6 +783,26 @@ async function reopen() {
   state.pos = Math.min(state.chapter.utterances.length - 1, Math.round(frac * state.chapter.utterances.length));
   highlight();
   savePosition();
+}
+
+// Save the book's EPUB (for a PDF, the one converted on the device): the system share sheet where
+// it can take files (Android, iPhone), otherwise an ordinary download.
+async function exportEpub() {
+  const rec = await books.get(state.book.id);
+  const name = (rec.title || "book").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) + ".epub";
+  const file = new File([rec.data], name, { type: "application/epub+zip" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: rec.title }); return; }
+    catch (err) { if (err.name === "AbortError") return; }
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url;
+  // some browsers drop a download name with accents ("Español"): use plain letters for the file name
+  a.download = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]/g, "_");
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 60000);
 }
 
 async function runReprocess(file = null) {
@@ -819,6 +842,7 @@ function bindSettings() {
     await books.put(rec);
     await reopen();
   };
+  $("export").onclick = (e) => { e.preventDefault(); exportEpub().catch((err) => setStatus("Could not save the EPUB: " + err.message)); };
   $("reprocess").onclick = (e) => {
     e.preventDefault();
     if (state.book.hasPdf) runReprocess();
