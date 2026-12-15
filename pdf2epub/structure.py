@@ -253,10 +253,17 @@ class Builder:
                     cont = not big_gap
                 elif self._para_kind(b) == "quote":
                     pass
+                elif hanging_text_x(ln) is not None:
+                    cont = False  # a new list item
                 else:
-                    cont = not (g["at_indent"] or big_gap or self.line_ended(prev, ln))
-                    if g["lm"] > L.indent + 3 and not g["at_indent"]:
-                        cont = cont and abs(ln.x0 - prev.x0) < 3  # indented block keeps its own left
+                    hang = hanging_text_x(b.lines[0])
+                    if hang is not None and abs(ln.x0 - hang) < 3:
+                        # the next line of a list item, aligned with the item's text (not an indent)
+                        cont = not (big_gap or self.line_ended(prev, ln))
+                    else:
+                        cont = not (g["at_indent"] or big_gap or self.line_ended(prev, ln))
+                        if g["lm"] > L.indent + 3 and not g["at_indent"]:
+                            cont = cont and abs(ln.x0 - prev.x0) < 3  # indented block keeps its own left
         if cont:
             b.lines.append(ln)
         else:
@@ -332,6 +339,21 @@ def prescan_markers(pages: list[Page], builder: Builder) -> None:
         for ln in p.lines:
             for i in sorted(ln.marker_spans):
                 builder.register_marker(p.number, ln.spans[i].text.strip().strip("()[].)"))
+
+
+LIST_MARKER_RE = re.compile(r"^\s*(?:\(?\d{1,3}[.)]|\(?[a-zA-Z][.)]|[•·▪◦‣●■–-])\s*$")
+
+
+def hanging_text_x(ln: Line) -> float | None:
+    """For a list item set with a hanging indent ("12.   text…", the number out in the margin and
+    the text aligned on a tab stop), where its text starts; the following lines of the item are
+    aligned there. None for an ordinary line."""
+    spans = [sp for sp in ln.spans if sp.text.strip()]
+    if len(spans) < 2 or not LIST_MARKER_RE.match(spans[0].text):
+        return None
+    if spans[1].x0 - spans[0].x1 < 0.4 * (ln.size or 10):
+        return None
+    return spans[1].x0
 
 
 CHAPTER_LABEL_RE = re.compile(

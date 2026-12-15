@@ -51,6 +51,10 @@ def _prepare(args):
         profile.notes = args.notes
     if args.dialogue:
         profile.dialogue = args.dialogue
+    if getattr(args, "numbers", None):
+        profile.numbers = args.numbers
+    from . import numbering
+    numbering.apply(book, profile.numbers)
     planner = Planner(lang, profile, _book_lexicon(args, book))
     plan = planner.plan(book)
     return book, lang, profile, plan
@@ -248,6 +252,9 @@ def _common(p: argparse.ArgumentParser, book: bool = True) -> None:
         p.add_argument("--dialogue", choices=["auto", "dash", "quotes", "none"],
                        help="dialogue convention (default: detected from the book)")
         p.add_argument("--pdf-config", help="pdf2epub settings file, for PDF input")
+        p.add_argument("--numbers", choices=["skip", "read"],
+                       help="numbered paragraphs (1. … 2. …): skip the numbers and read straight through "
+                            "(default), or read each paragraph with its number")
     p.add_argument("--lang", help="language code (default: from the book)")
     p.add_argument("--voice", help="voice: es-male, es-male-2, es-female, es-female-2, en-male, en-female… (see 'readaloud voices')")
     p.add_argument("--speaker", type=int, help="speaker number for multi-speaker voices")

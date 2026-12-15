@@ -233,6 +233,12 @@ def respell(name: str, lang: str, phonemize=None) -> str:
     return respell_rules(name, lang)
 
 
+# Spanish titles always written with a capital before a name ("Fray Juan", "Sor Juana"): words of the
+# language, not names, even though they are never seen in lower case
+SPANISH_TITLES = {"Fray", "Sor", "Don", "Doña", "San", "Santo", "Santa", "Monseñor", "Mons", "Beato", "Beata",
+                  "Usted", "Ustedes", "Vuestra", "Excelencia", "Señoría"}
+
+
 def find_names(book: Book, min_count: int = 2) -> Counter:
     """Capitalised words used inside sentences (not only after a full stop): names of people and places."""
     inside, anywhere, lower = Counter(), Counter(), set()
@@ -246,7 +252,8 @@ def find_names(book: Book, min_count: int = 2) -> Counter:
                 if not m.group(1).strip() and m.start() > 0:
                     inside[m.group(2)] += 1
     # a word also written in lower case is an ordinary word at the start of a phrase ("Entonces", "Rey")
-    return Counter({w: anywhere[w] for w in inside if anywhere[w] >= min_count and w.lower() not in lower})
+    return Counter({w: anywhere[w] for w in inside
+                    if anywhere[w] >= min_count and w.lower() not in lower and w not in SPANISH_TITLES})
 
 
 def propose(book: Book, phonemize="auto") -> list[dict]:

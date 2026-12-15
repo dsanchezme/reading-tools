@@ -116,6 +116,15 @@ class Page:
 
 
 
+_SPACE_RUN = re.compile(r"(?:[ \t\r\n\v\f]+\u00a0*|\u00a0+[ \t\r\n\v\f]+)+")
+
+
+def _clean_spaces(text: str) -> str:
+    """Some producers (Word on macOS) separate words with runs like "\t\r \u00a0": one space.
+    A lone no-break space (as in "« texte »") is kept."""
+    return _SPACE_RUN.sub(" ", text)
+
+
 def extract(pdf_path: str) -> tuple[list[Page], dict]:
     doc = pymupdf.open(pdf_path)
     pages: list[Page] = []
@@ -139,7 +148,7 @@ def extract(pdf_path: str) -> tuple[list[Page], dict]:
                     continue
                 spans = []
                 for s in ln["spans"]:
-                    t = s["text"]
+                    t = _clean_spaces(s["text"])
                     if not t:
                         continue
                     x0, y0, x1, y1 = s["bbox"]
@@ -150,6 +159,8 @@ def extract(pdf_path: str) -> tuple[list[Page], dict]:
                 xs1 = max(sp.x1 for sp in spans if sp.text.strip())
                 lines.append(Line(pno, spans, xs0, min(sp.y0 for sp in spans), xs1, max(sp.y1 for sp in spans)))
         lines = _reading_order(lines, images)
+        for ln in lines:
+            _space_gaps(ln)
         pages.append(Page(pno, page.rect.width, page.rect.height, lines, images))
     meta = dict(doc.metadata or {})
     doc.close()
@@ -257,6 +268,15 @@ def _reading_order(lines: list[Line], images: list[Image]) -> list[Line]:
         im.order = (band(im.bbox[1]), len(cols) if c is None else c, im.bbox[1], -1)
     rows.sort(key=lambda l: l.order)
     return rows
+
+
+def _space_gaps(ln: Line) -> None:
+    """Pieces of a line set apart by a visible gap but no space character (a list number and
+    its text on a tab stop, "1.     Diez años") are separate words: give them a space."""
+    for a, b in zip(ln.spans, ln.spans[1:]):
+        if (a.text and b.text and not a.text[-1].isspace() and not b.text[0].isspace()
+                and b.x0 - a.x1 > 0.2 * max(a.size, b.size)):
+            a.text += " "
 
 
 def _merge_same_baseline(lines: list[Line]) -> list[Line]:

@@ -8,6 +8,7 @@ import json
 
 from readaloud.document import PARAGRAPH, Block, Chapter
 from readaloud.lang import LANGUAGES, get_language
+from readaloud import numbering
 from readaloud.names import propose
 from readaloud.prosody import Planner, Profile, detect_dialogue_style
 from readaloud.sources.epub import read_epub
@@ -20,6 +21,8 @@ def open_book(path: str, settings_json: str = "{}", lexicon_json: str = "{}") ->
     code = book.language if book.language in LANGUAGES else "en"
     lang = get_language(code)
     profile = Profile.from_dict(json.loads(settings_json or "{}"))
+    numbered = numbering.has_numbering(book)
+    numbering.apply(book, profile.numbers)
     # foreign names said the Spanish way (Citeaux -> Sitó); the reader's own lexicon wins
     lexicon = {p["name"]: p["say"] for p in propose(book)}
     lexicon.update(json.loads(lexicon_json or "{}"))
@@ -28,6 +31,7 @@ def open_book(path: str, settings_json: str = "{}", lexicon_json: str = "{}") ->
     _state.update(book=book, planner=planner)
     return json.dumps({
         "title": book.title, "author": book.author, "language": book.language, "dialogue": planner.style,
+        "numbered": numbered,
         "chapters": [{"title": c.title, "words": c.words} for c in book.chapters],
     }, ensure_ascii=False)
 

@@ -37,7 +37,7 @@ PYODIDE_VERSION = "0.29.5"
 PYODIDE_FILES = ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]
 # readaloud modules the planner needs; audio, engines and rendering stay on the computer
 PY_MODULES = ["readaloud/__init__.py", "readaloud/document.py", "readaloud/prosody.py", "readaloud/delivery.py",
-              "readaloud/names.py",
+              "readaloud/names.py", "readaloud/numbering.py",
               "readaloud/lang/__init__.py", "readaloud/lang/numbers.py",
               "readaloud/sources/__init__.py", "readaloud/sources/epub.py"]
 # pdf2epub, for adding PDFs on the phone (run in a worker, with the PyMuPDF package of Pyodide)
@@ -172,6 +172,9 @@ def build(out: Path, pyodide_dir: Path | None, cache: Path | None = None, piper:
         shutil.copy(ROOT / mod, out / "py" / mod)
     shutil.copy(WEB / "pdf_bridge.py", out / "py" / "pdf_bridge.py")
     (out / "py" / "pdf-manifest.json").write_text(json.dumps(PDF_MODULES + ["pdf_bridge.py"]), encoding="utf-8")
+    # the converter's version: when it changes, the app converts the books it imported from PDFs again
+    conv = hashlib.sha256(b"".join((ROOT / m).read_bytes() for m in PDF_MODULES)).hexdigest()[:12]
+    (out / "py" / "pdf-version.json").write_text(json.dumps(conv), encoding="utf-8")
     if pyodide_dir:
         for f in PYODIDE_FILES:
             shutil.copy(pyodide_dir / f, out / "pyodide" / f)

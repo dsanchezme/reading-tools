@@ -80,3 +80,25 @@ def test_scanned_pdf_is_refused_with_a_clear_message(tmp_path):
     run = subprocess.run([sys.executable, "-m", "pdf2epub", str(pdf), "-o", str(tmp_path / "x.epub")],
                          capture_output=True, text=True)
     assert run.returncode == 2 and "OCR" in run.stderr
+
+
+def test_numbered_verses_with_hanging_indent(tmp_path):
+    """Word's numbered paragraphs: the number in the margin and the text on a tab stop. The next lines
+    of a verse line up with its text, so they continue the verse instead of starting paragraphs."""
+    pdf, epub = tmp_path / "verses.pdf", tmp_path / "verses.epub"
+    items = make_documents.numbered_list(str(pdf))
+    convert(str(pdf), str(epub), {}, None)
+    book = read_epub(str(epub))
+    texts = [b.text for b in book.chapters[0].blocks]
+    assert texts == ["Nican Mopohua"] + [f"{i}. {t}" for i, t in enumerate(items, 1)]
+    # the logo printed on every page is page furniture, and Word's file name is not the title
+    with zipfile.ZipFile(epub) as z:
+        assert not [n for n in z.namelist() if "/images/" in n]
+    assert book.title == "Nican Mopohua"
+
+
+def test_word_spacing_runs_become_one_space():
+    from pdf2epub.extract import _clean_spaces
+
+    assert _clean_spaces("Diez\t\r  años\t\r   después") == "Diez años después"
+    assert _clean_spaces("« texte »") == "« texte »"  # a lone no-break space is kept

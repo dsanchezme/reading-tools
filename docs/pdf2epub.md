@@ -22,6 +22,9 @@ Everything is free and open source: Python, [PyMuPDF](https://pymupdf.readthedoc
 | Cover and front matter | Uses the cover image when there is one. The title page and the dedication stay centered, each on its own page. |
 | Images | Extracted and scaled to the screen width. |
 | Letter-spaced text (`L O S  P A D R E S`) | Rebuilt (`LOS PADRES`). |
+| Numbered or bulleted paragraphs with a hanging indent (Word lists: the number in the margin, the text on a tab stop) | The next lines of an item line up with its text, not with its number: they continue the item instead of starting new paragraphs. |
+| Logos and decorations repeated on every page | Removed with the running heads. |
+| Titles that are a program's file name (`Microsoft Word - notes.doc`) | Ignored: the title comes from the first heading, or else from the PDF's file name. |
 | Two or more columns (papers, magazines) | Finds the gutters between columns and reads each column top to bottom, left to right. Lines that span the columns, like a title or an abstract, cut the page into bands that are read in order. |
 | Documents without headings (reports, letters, articles) | When no heading style is found, a long document is cut into parts of about 2,500 words (a quarter of an hour read aloud), at paragraph boundaries, named after their pages ("Pages 3–7"). Short documents stay whole. |
 | Scanned PDFs (pages that are only pictures) | Refused with a clear message: they need OCR first (`ocrmypdf`, free). Pages scanned inside an otherwise normal PDF are listed in the report. |

@@ -19,6 +19,7 @@ Modern neural voices already handle intonation and word stress *inside* a senten
 | Epigraphs, block quotes, verse | Pauses around them; verse lines keep their line breaks. A title page or dedication with lines broken only for looks is read as phrases. |
 | Scene breaks (`* * *`) | A two-second pause. |
 | Footnotes | Read after the paragraph that cites them, introduced with "Nota:" (or at the end of the chapter, or skipped). |
+| Numbered paragraphs (`1. Diez años después…`, `2. así como brotó…`), as in scripture or the Nican Mopohua | Detected when most paragraphs open with numbers that follow each other. By default the numbers are left out and the pieces of a sentence the numbering split are joined, so it reads straight through. `--numbers read` (or `"numbers": "read"` in the settings) keeps each paragraph and reads its number. |
 | Numbers, dates, Roman numerals | `1070` → *mil setenta*; `21 años` → *veintiún años*; `Luis XIV` → *Luis catorce*; `Felipe II` → *Felipe segundo*; `siglo XII` → *siglo doce*; `1.º` → *primero*; `10:30` → *diez y media*. |
 | Abbreviations and initials | `Sr.` → *señor*, `S. Bernardo` → *san Bernardo*, `(N. del T.)` → *nota del traductor*; `S. J.` stays as letters. |
 | Text in capitals | Read as words, not spelled out. |
@@ -129,6 +130,7 @@ readaloud/
   prosody.py        structure + punctuation → utterances with role, rate, loudness and pause (Profile holds every number)
   delivery.py       the narrator's cues (susurró, gritó, con la voz quebrada) → how each line is said
   names.py          foreign names → Spanish respellings for the book's lexicon
+  numbering.py      numbered paragraphs: read straight through (numbers left out) or as printed
   organize.py       measured layout: folders for parts, chapter splitting at the best boundaries, merging
   engines/          Piper and Kokoro behind one small interface
   voices.py         voice catalog, download (Hugging Face, with a GitHub mirror as fallback), lookup

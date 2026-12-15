@@ -74,6 +74,9 @@ class Profile:
     notes: str = "inline"
     # "auto" detects the book's convention; or "dash", "quotes", "none"
     dialogue: str = "auto"
+    # numbered paragraphs ("1. …", "2. …"): "skip" leaves the numbers out and joins the pieces of a
+    # sentence they split (continuous reading); "read" keeps each numbered paragraph and reads its number
+    numbers: str = "skip"
     # how much the narrator's cues ("susurró", "con la voz quebrada") change pace, loudness and pauses:
     # 0 = off, 1 = default
     delivery: float = 1.0

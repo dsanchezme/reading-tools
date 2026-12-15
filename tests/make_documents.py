@@ -104,3 +104,61 @@ def scan(path: str) -> None:
         page = doc.new_page(width=p.rect.width, height=p.rect.height)
         page.insert_image(page.rect, pixmap=p.get_pixmap(dpi=72))
     doc.save(path)
+
+
+ITEMS = [
+    "Diez años después de conquistada la ciudad, cuando ya estaban depuestas las flechas y los escudos, "
+    "cuando por todas partes había paz en los pueblos,",
+    "así como brotó, ya verdece, ya abre su corola la fe, el conocimiento de Aquél por quien se vive.",
+    "En aquella sazón, el año 1531, a los pocos días del mes de diciembre, sucedió que había un indito, "
+    "un pobre hombre del pueblo,",
+    "su nombre era Juan Diego, según se dice, vecino de Cuauhtitlán,",
+    "y en las cosas de Dios, en todo pertenecía a Tlatilolco.",
+    "Era sábado, muy de madrugada, venía en pos de Dios y de sus mandatos.",
+    "Y al llegar cerca del cerrito llamado Tepeyac ya amanecía, y oyó cantar sobre el cerrito como el "
+    "canto de muchos pájaros finos, y al cesar sus voces parecía que el cerro les respondía.",
+    "Se detuvo a ver Fray Juan. Se dijo: ¿por ventura soy digno de lo que oigo?",
+]
+
+
+def numbered_list(path: str, title: str = "Microsoft Word - 21 de junio TEXTO.doc") -> list[str]:
+    """A Word document of numbered verses set with a hanging indent: the number out in the margin, the
+    text on a tab stop and its next lines aligned with the text (not with the number); a verse often
+    ends mid-sentence. Words are separated by " \\u00a0 " runs, there is a logo at the top of
+    every page and the PDF's title is Word's file name."""
+    logo = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 30), 0)
+    logo.set_rect(logo.irect, (30, 90, 160))
+    doc = pymupdf.open()
+    W, H, num_x, text_x, right, size, lead = 612, 792, 72, 99, 540, 12, 14.5
+    page, y = None, 0
+
+    def new_page():
+        nonlocal page, y
+        page = doc.new_page(width=W, height=H)
+        page.insert_image(pymupdf.Rect(420, 20, 580, 90), pixmap=logo)
+        y = 110
+
+    new_page()
+    page.insert_text((72, y), "Nican Mopohua", fontname="hebo", fontsize=24)
+    y += 40
+    items = ITEMS * 8
+    for i, text in enumerate(items, 1):
+        lines, cur = [], ""
+        for w in text.split():  # wrap as Word did, with its wide word separators
+            cand = (cur + " " + w).strip()
+            if pymupdf.get_text_length(cand.replace(" ", " \u00a0 "), "helv", size) <= right - text_x:
+                cur = cand
+            else:
+                lines.append(cur)
+                cur = w
+        lines.append(cur)
+        if y + lead * len(lines) > H - 72:
+            new_page()
+        page.insert_text((num_x, y), f"{i}.", fontname="helv", fontsize=size)
+        for ln in lines:
+            page.insert_text((text_x, y), ln.replace(" ", " \u00a0 "), fontname="helv", fontsize=size)
+            y += lead
+        y += 10
+    doc.set_metadata({"title": title})
+    doc.save(path)
+    return items

@@ -82,3 +82,5 @@ button svg { width: 24px; height: 24px; display: block; margin: auto; }
 .play .i-pause, .play.playing .i-play { display: none; }
 .play.playing .i-pause { display: block; }
 .del svg { width: 18px; height: 18px; }
+dialog fieldset { border: 1px solid var(--line); border-radius: 10px; margin: 12px 0 8px; padding: 6px 12px 4px; }
+dialog legend { font-weight: 600; padding: 0 4px; }
